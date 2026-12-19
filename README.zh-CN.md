@@ -15,11 +15,12 @@ Pi Dev Kit 将项目导航、持久化计划、交互式问答和权限控制组
 | **交互式需求澄清** | agent 通过 `questionnaire` 提出问题；支持多题选择、自由填写、回看修改和汇总提交 | 把关键分歧先问清楚，减少基于猜测实施 |
 | **少打扰的权限控制** | Default 放行白名单只读 Bash；Auto 自动运行沙箱内的普通命令和符合边界的文件写入 | 普通探索和开发无需反复确认，越界或提权时再审批 |
 | **Git 元数据保护** | Auto Bash 将当前仓库的 Git 元数据与 `.git` 入口只读挂载，包括 worktree 的独立和共享元数据 | 查看状态和差异不必审批，写 Git 元数据则需要显式提权 |
-| **三个模块按需组合** | Workflow、Permissions、Questionnaire 可分别启用；Plan 开关与权限档位互不改变 | 根据任务选择工作方式，不强制整套使用 |
+| **四个模块按需组合** | Workflow、Permissions、Questionnaire、Compact Tools 可分别启用；Plan 开关与权限档位互不改变 | 根据任务选择工作方式，不强制整套使用 |
+| **精简工具输出** | 折叠时显示单行工具摘要，展开时查看完整输出，问卷保持完整显示 | 让对话更易阅读 |
 
 ## 安装与快速开始
 
-需要已安装 Pi、Node.js **22.19+**。当前验证的 Pi 版本为 **0.84.4**。
+需要已安装 Pi、Node.js **22.19+**。当前验证的 Pi 版本为 **1.10.0**。
 
 ```bash
 pi install npm:pi-dev-kit
@@ -31,7 +32,7 @@ pi install npm:pi-dev-kit
 pi install git:github.com/Lytherion/pi-dev-kit
 ```
 
-默认启用全部三个模块。**新会话默认 Plan 关闭、权限 Auto**；已有会话按当前分支恢复状态。
+默认启用全部四个模块。**新会话默认 Plan 关闭、权限 Auto**；已有会话按当前分支恢复状态。
 
 Auto Bash 沙箱仅支持 **Linux/WSL**，需要 Git **2.31+**、Bash、bubblewrap 和可用的 user namespaces。Debian/Ubuntu 可安装：
 
@@ -128,6 +129,7 @@ Default 免审批或 Plan 允许的 Git 查看会禁用分页、可选索引写�
 | Workflow | `extensions/workflow.ts` | Plan、项目导航、文档工具及任务入口 |
 | Permissions | `extensions/permissions.ts` | 三档权限、受控写入审批与 Bash 沙箱 |
 | Questionnaire | `extensions/questionnaire.ts` | 交互式多题问答 |
+| Compact Tools | `extensions/compact-tools.ts` | 单行工具摘要、完整展开输出及隐藏思考占位提示 |
 
 模块可独立运行。未启用 Permissions 时，Workflow 的受限文档写入不经过本包权限确认，但路径与工具限制仍生效。Plan 只接受内建或同包 Permissions 的 Bash，以及同包 Questionnaire；未经核验的第三方同名工具不会进入受信工具集。
 

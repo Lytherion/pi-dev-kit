@@ -15,11 +15,12 @@ Pi Dev Kit brings together project navigation, persistent plans, interactive que
 | **Interactive clarification** | The agent uses `questionnaire` to ask questions, with multiple-choice answers, custom text, revisiting earlier answers, and a final review for multi-question forms | Resolve important ambiguities before implementing assumptions |
 | **Less intrusive permissions** | Default permits allowlisted read-only Bash; Auto runs ordinary sandboxed commands and file writes within its permitted boundaries automatically | Routine exploration and development need fewer confirmations; out-of-bounds writes or escalation require approval |
 | **Git metadata protection** | Auto Bash mounts the current repository's Git metadata and `.git` entry read-only, including separate and shared worktree metadata | Inspect status and diffs without approval; explicitly request escalation for Bash operations that write Git metadata |
-| **Three independent modules** | Enable Workflow, Permissions, and Questionnaire separately; the Plan toggle and permission mode are independent | Choose the capabilities you need without requiring the entire toolkit |
+| **Four independent modules** | Enable Workflow, Permissions, Questionnaire, and Compact Tools separately; the Plan toggle and permission mode are independent | Choose the capabilities you need without requiring the entire toolkit |
+| **Compact tool output** | Collapse tool calls into one-line summaries, retain full output when expanded, and keep questionnaires readable | Keep the transcript focused on the conversation |
 
 ## Installation and quick start
 
-Requires Pi to be installed and Node.js **22.19+**. The currently verified Pi version is **0.84.4**.
+Requires Pi to be installed and Node.js **22.19+**. The currently verified Pi version is **1.10.0**.
 
 ```bash
 pi install npm:pi-dev-kit
@@ -31,7 +32,7 @@ Alternatively, install from GitHub. Choose one source, not both:
 pi install git:github.com/Lytherion/pi-dev-kit
 ```
 
-All three modules are enabled by default. **New sessions start with Plan off and Auto permissions**; existing sessions restore state from the active branch.
+All four modules are enabled by default. **New sessions start with Plan off and Auto permissions**; existing sessions restore state from the active branch.
 
 The Auto Bash sandbox supports **Linux/WSL only** and requires Git **2.31+**, Bash, bubblewrap, and working user namespaces. On Debian/Ubuntu:
 
@@ -129,6 +130,7 @@ Run `pi config` and select the extensions you need:
 | Workflow | `extensions/workflow.ts` | Plan, project navigation, document tools, and task entry points |
 | Permissions | `extensions/permissions.ts` | Three permission modes, controlled write approvals, and the Bash sandbox |
 | Questionnaire | `extensions/questionnaire.ts` | Interactive multi-question forms |
+| Compact Tools | `extensions/compact-tools.ts` | Compact tool summaries, full expanded output, and hidden thinking label |
 
 Each module can run independently. Without Permissions, Workflow's restricted document writes do not request this package's permission approval, but path and tool restrictions remain enforced. Plan accepts only built-in Bash or Bash from the bundled Permissions module, and the bundled Questionnaire; unverified third-party tools with the same names are not trusted.
 
