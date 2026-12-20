@@ -6,6 +6,12 @@ import {
 import { Type } from "typebox";
 import { createSandboxOperations, isAutoWritePath } from "./lib/sandbox.ts";
 import { readOnlyBash } from "./lib/read-only.ts";
+import { isRiskyWindowsBash } from "./lib/windows-bash-risk.ts";
+
+const nativeWindows = process.platform === "win32";
+const autoBashPolicy = nativeWindows
+  ? "On native Windows, Bash runs without a filesystem sandbox. Ordinary commands run directly; detected high-risk commands (recursive forced deletes, hard Git resets, forced Git cleans or pushes, and disk formatting) require one-time approval. This check only guards against common mistakes."
+  : "bash always runs inside a Linux/WSL filesystem sandbox without approval. The current working directory and system temporary directory are writable; the current repository's Git metadata and .git entry are read-only. Use bash_escalated only for necessary writes outside those writable roots or to protected Git metadata; provide the restricted path and necessary operation. This does not police every Git command or other repositories, and is not an adversarial security sandbox.";
 
 type PermissionMode = "default" | "auto" | "yolo";
 
@@ -59,9 +65,10 @@ export default function simplePermissions(pi: ExtensionAPI): void {
     if (mode === "auto") color = "accent";
     if (mode === "yolo") color = "warning";
 
+    const suffix = mode === "auto" && nativeWindows ? " (Bash unsandboxed)" : "";
     ctx.ui.setStatus(
       "simple-permissions",
-      ctx.ui.theme.fg(color, `Permission: ${MODE_LABELS[mode]}`),
+      ctx.ui.theme.fg(color, `Permission: ${MODE_LABELS[mode]}${suffix}`),
     );
   }
 
@@ -122,7 +129,7 @@ export default function simplePermissions(pi: ExtensionAPI): void {
     if (mode === "yolo") {
       boundaryText = "\n\n## Permission boundary\n\nThe active permission mode is YOLO. There are no restrictions. You have full system access without manual approval.";
     } else {
-      boundaryText = `\n\n## Permission boundary\n\nThe active permission mode is ${MODE_LABELS[mode]}. Network access and network-search tools are allowed in every mode.\n\nAuto: bash always runs inside a Linux/WSL filesystem sandbox without approval. The current working directory and system temporary directory are writable; the current repository's Git metadata and .git entry are read-only. Use bash for normal calls, including read-only commands, network access, Python/uv, tests, and complex shell syntax. Use bash_escalated only for necessary writes outside those writable roots or to protected Git metadata; provide the restricted path and necessary operation. Default/Auto require user approval for bash_escalated. Approval removes the entire sandbox for that call, not just protection on the declared path. This does not police every Git command or other repositories, and is not an adversarial security sandbox.\n\nDefault: Controlled writes and Bash commands outside the shared read-only whitelist require approval. Only accepted simple pwd, basic ls, and supported git status/log/diff forms run without approval; quoting, operators, substitutions, redirection, scripts, and unknown options require approval in Default.\n\nPlan restrictions apply independently in every permission mode. In Default and Plan, recognized Git inspection disables optional locks, fsmonitor, external diff and textconv.`;
+      boundaryText = `\n\n## Permission boundary\n\nThe active permission mode is ${MODE_LABELS[mode]}. Network access and network-search tools are allowed in every mode.\n\nAuto: ${autoBashPolicy} Use bash for normal calls, including read-only commands, network access, Python/uv, tests, and complex shell syntax. Default/Auto require user approval for bash_escalated. Approval removes the entire sandbox for that call, not just protection on the declared path.\n\nDefault: Controlled writes and Bash commands outside the shared read-only whitelist require approval. Only accepted simple pwd, basic ls, and supported git status/log/diff forms run without approval; quoting, operators, substitutions, redirection, scripts, and unknown options require approval in Default.\n\nPlan restrictions apply independently in every permission mode. In Default and Plan, recognized Git inspection disables optional locks, fsmonitor, external diff and textconv.`;
     }
     return { systemPrompt: `${event.systemPrompt}${boundaryText}` };
   });
@@ -178,17 +185,20 @@ export default function simplePermissions(pi: ExtensionAPI): void {
     label: "bash (permissioned)",
     executionMode: "sequential",
     parameters: bashParameters,
-    description: `${template.description}\n\nAuto: Always runs inside the filesystem sandbox without approval; only the current working directory and system temporary directory are writable, and current repository Git metadata is read-only. Use this tool for read-only commands, network access, Python/uv, tests, and complex shell commands. For necessary writes across that boundary, use bash_escalated. Default: Only shared read-only whitelist commands run without approval; other commands require approval. YOLO runs without sandbox or approval. Plan restrictions apply independently.`,
+    description: `${template.description}\n\nAuto: ${autoBashPolicy} Default: Only shared read-only whitelist commands run without approval; other commands require approval. YOLO runs without sandbox or approval. Plan restrictions apply independently.`,
     async execute(toolCallId, params: BashParams, signal, onUpdate, ctx) {
       const callMode = mode;
+      const windowsAuto = callMode === "auto" && nativeWindows;
       const inspection = callMode === "default" ? readOnlyBash(params.command) : undefined;
-      if (callMode === "default" && !inspection) {
-        const allowed = await approve(ctx, "Default bash permission request", params.command, signal);
+      const risky = windowsAuto && isRiskyWindowsBash(params.command);
+      if ((callMode === "default" && !inspection) || risky) {
+        const title = risky ? "Windows Auto: run high-risk Bash command without a sandbox?" : "Default bash permission request";
+        const allowed = await approve(ctx, title, params.command, signal);
         if (!allowed) throw new Error(signal?.aborted ? "Operation aborted" : ctx.hasUI
           ? "Permission denied by user" : "Permission required, but no interactive UI is available");
       }
       signal?.throwIfAborted();
-      const tool = callMode === "auto"
+      const tool = callMode === "auto" && !windowsAuto
         ? createBashTool(ctx.cwd, { operations: createSandboxOperations() })
         : createBashTool(ctx.cwd);
       return tool.execute(toolCallId, { command: inspection ?? params.command, timeout: params.timeout }, signal, onUpdate);
