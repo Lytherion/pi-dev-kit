@@ -3,6 +3,7 @@ import {
   type ExtensionAPI,
   type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
+import type { BackgroundRequest } from "./lib/continuation.ts";
 import { Type } from "typebox";
 import { createSandboxOperations, isAutoWritePath } from "./lib/sandbox.ts";
 import { readOnlyBash } from "./lib/read-only.ts";
@@ -18,6 +19,7 @@ type PermissionMode = "default" | "auto" | "yolo";
 interface BashParams {
   command: string;
   timeout?: number;
+  background?: boolean;
 }
 
 interface PermissionState {
@@ -44,6 +46,22 @@ async function approve(
 
 export default function simplePermissions(pi: ExtensionAPI): void {
   let mode: PermissionMode = "auto";
+
+  const denied = new Set<string>();
+  pi.on("input", () => denied.clear());
+  pi.on("session_shutdown", () => denied.clear());
+
+  async function requestApproval(ctx: ExtensionContext, title: string, detail: string, signal?: AbortSignal) {
+    const key = title + "\n" + detail;
+    if (denied.has(key)) return false;
+    const allowed = await approve(ctx, title, detail, signal);
+    if (!allowed) {
+      const decision = { ctx, tracking: false };
+      pi.events.emit("pi-dev-kit:denied", decision);
+      if (decision.tracking) denied.add(key);
+    }
+    return allowed;
+  }
 
   pi.events.on("pi-dev-kit:approve-document-write", (data) => {
     const request = data as {
@@ -155,7 +173,7 @@ export default function simplePermissions(pi: ExtensionAPI): void {
     const needsApproval = callMode === "default" || !isAutoWritePath(path, ctx.cwd);
     if (!needsApproval) return;
 
-    const allowed = await approve(
+    const allowed = await requestApproval(
       ctx,
       `${MODE_LABELS[callMode]} permission request`,
       `${event.toolName}: ${path}`,
@@ -175,6 +193,7 @@ export default function simplePermissions(pi: ExtensionAPI): void {
 
   const template = createBashTool(process.cwd());
   const bashParameters = Type.Object({
+    background: Type.Optional(Type.Boolean({ description: "Run a finite command asynchronously after task_state start in interactive Workflow. Result delivered automatically. Do not detach the process." })),
     command: Type.String({ description: "Bash command to execute" }),
     timeout: Type.Optional(Type.Number({ description: "Timeout in seconds" })),
   }, { additionalProperties: false });
@@ -185,6 +204,7 @@ export default function simplePermissions(pi: ExtensionAPI): void {
     label: "bash (permissioned)",
     executionMode: "sequential",
     parameters: bashParameters,
+    outputSchema: template.outputSchema && Type.Union([template.outputSchema, Type.Object({ jobId: Type.Number() })]),
     description: `${template.description}\n\nAuto: ${autoBashPolicy} Default: Only shared read-only whitelist commands run without approval; other commands require approval. YOLO runs without sandbox or approval. Plan restrictions apply independently.`,
     async execute(toolCallId, params: BashParams, signal, onUpdate, ctx) {
       const callMode = mode;
@@ -193,7 +213,7 @@ export default function simplePermissions(pi: ExtensionAPI): void {
       const risky = windowsAuto && isRiskyWindowsBash(params.command);
       if ((callMode === "default" && !inspection) || risky) {
         const title = risky ? "Windows Auto: run high-risk Bash command without a sandbox?" : "Default bash permission request";
-        const allowed = await approve(ctx, title, params.command, signal);
+        const allowed = await requestApproval(ctx, title, params.command, signal);
         if (!allowed) throw new Error(signal?.aborted ? "Operation aborted" : ctx.hasUI
           ? "Permission denied by user" : "Permission required, but no interactive UI is available");
       }
@@ -201,7 +221,19 @@ export default function simplePermissions(pi: ExtensionAPI): void {
       const tool = callMode === "auto" && !windowsAuto
         ? createBashTool(ctx.cwd, { operations: createSandboxOperations() })
         : createBashTool(ctx.cwd);
-      return tool.execute(toolCallId, { command: inspection ?? params.command, timeout: params.timeout }, signal, onUpdate);
+      const input = { command: inspection ?? params.command, timeout: params.timeout };
+      if (!params.background) return tool.execute(toolCallId, input, signal, onUpdate);
+      const request: BackgroundRequest = {
+        ctx, command: input.command,
+        async run(jobSignal) {
+          const result = await tool.execute(toolCallId, input, jobSignal);
+          const text = result.content.map(item => item.type === "text" ? item.text : "").join("\n");
+          return { text, failed: Boolean(result.isError) };
+        },
+      };
+      pi.events.emit("pi-dev-kit:background", request);
+      if (!request.id) throw new Error("Background Bash requires an active interactive Workflow task. Use foreground Bash otherwise.");
+      return { content: [{ type: "text", text: `Background job #${request.id} started. Results arrive automatically.` }], structuredContent: { jobId: request.id }, details: {} };
     },
   });
 
@@ -220,7 +252,7 @@ export default function simplePermissions(pi: ExtensionAPI): void {
     description: "Request Bash execution outside the entire filesystem sandbox. Use only for necessary writes outside the writable roots or to protected Git metadata. Provide the restricted path and necessary operation. Read-only commands, network access, Python/uv, tests, and shell complexity alone do not justify using this tool; use bash instead. Default/Auto require user approval. YOLO executes without approval. Plan forbids this tool. Approval removes the entire sandbox, not just protection on the declared path.",
     async execute(toolCallId, params, signal, onUpdate, ctx) {
       if (mode !== "yolo") {
-        const allowed = await approve(ctx, `${MODE_LABELS[mode]} bash escalation request`, `${params.command}\n\nRestricted path: ${params.path}\nReason: ${params.reason}\n\nApproval removes the entire filesystem sandbox for this call.`, signal);
+        const allowed = await requestApproval(ctx, `${MODE_LABELS[mode]} bash escalation request`, `${params.command}\n\nRestricted path: ${params.path}\nReason: ${params.reason}\n\nApproval removes the entire filesystem sandbox for this call.`, signal);
         if (!allowed) throw new Error(signal?.aborted ? "Operation aborted" : ctx.hasUI
           ? "Permission denied by user" : "Permission required, but no interactive UI is available");
       }

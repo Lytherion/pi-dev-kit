@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { join, resolve, dirname, relative, isAbsolute } from "node:path";
 import { Type } from "typebox";
 import { withFileMutationQueue, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { registerContinuation } from "./lib/continuation.ts";
 import { readOnlyBash } from "./lib/read-only.ts";
 
 const safeTools = new Set(["read", "grep", "find", "ls", "bash", "plan_document", "questionnaire"]);
@@ -177,6 +178,7 @@ export function registerWorkflow(pi: ExtensionAPI, allowDocumentWrite: (ctx: Ext
       pi.setActiveTools(toolsBeforePlan ?? pi.getActiveTools().filter((tool) => !workflowTools.has(tool)));
       toolsBeforePlan = undefined;
     }
+    continuation.reset();
     planEnabled = enabled;
     if (currentPlan !== name) pendingPlan = false;
     currentPlan = name;
@@ -332,6 +334,7 @@ export function registerWorkflow(pi: ExtensionAPI, allowDocumentWrite: (ctx: Ext
       await savePlan(ctx.cwd, name, `${updated.trimEnd()}\n${heading}${record}`, text);
       pendingPlan = false;
       setPlan(false, ctx, name);
+      continuation.begin(`Execute and verify .ai/plan/${name}`, ctx);
       pi.sendUserMessage(`用户刚通过 /run-plan 授权执行 .ai/plan/${name}。先读该文件、相关 map/flow 与当前源码，核验工作区现状；在所选 Plan 范围内实施，逐项记录进度与证据。发现契约冲突或范围扩大即暂停询问。`);
     },
   });
@@ -371,6 +374,7 @@ export function registerWorkflow(pi: ExtensionAPI, allowDocumentWrite: (ctx: Ext
       return { block: true, reason: "Plan Mode 只允许只读工具和当前 Plan 文档写入工具" };
     }
     if (planEnabled && event.toolName === "bash") {
+      if ("background" in event.input && event.input.background) return { block: true, reason: "Plan 禁止后台执行" };
       const inspection = readOnlyBash(event.input.command);
       if (!inspection) {
         return { block: true, reason: "Plan 只允许白名单中的简单只读 Bash（pwd、基本 ls、受限 git status/log/diff）；未知参数、复杂 Shell 和提权请求均被拒绝" };
@@ -391,10 +395,13 @@ export function registerWorkflow(pi: ExtensionAPI, allowDocumentWrite: (ctx: Ext
     navigationHintSent = true;
     const plan = planEnabled ? `\n\n## Plan Mode\nExplore without side effects. Bash permits only simple read-only whitelist forms: pwd, ls -alh, git status --short, git log --oneline -n 10, git diff --stat, and their supported options. No quoting, expansion, redirection, compound commands, scripts, unknown options or escalation. Use native read/grep/find/ls for other inspection. Git inspection disables optional locks, fsmonitor, external diff and textconv. Discuss requirements and present proposals in the conversation first. Do not ask the user to select or create a Plan just to discuss a task. Only call plan_document when the user explicitly requests saving a proposal. ${currentPlan ? `Only the current Plan .ai/plan/${currentPlan} may be updated through plan_document. Read its contents before updating when the file exists; do not ask the user to select again.` : "No Plan is selected and no file needs to be created. On the first save, plan_document will offer existing/new selection. Supply 2-5 topic-specific Chinese/English semantic names in names; dates, sequences and extensions are generated automatically."} No business source, configuration or flow changes. Saving a Plan is not execution authorization.` : "";
     const binding = !planEnabled && currentPlan ? `\n\n## Current Plan\nBound document: .ai/plan/${currentPlan}. Binding does not authorize execution or writing. Do not automatically apply unrelated tasks to it.` : "";
-    return { systemPrompt: event.systemPrompt + guide + plan + binding };
+    const tracking = planEnabled || initActive ? "" : "\n\nFor a confirmed multi-step execution, call task_state start with the entire approved goal before working. Never start for Q&A, proposals, pending approval or questionnaire answers. Continue through verification. Use bash background=true for long finite jobs when available in interactive sessions. Keep doing independent work, then yield while waiting without polling. Call task_state complete before final delivery, or pause before asking for a decision or reporting a blocker. Pause cancels outstanding jobs. Never retry denied operations without fresh user authorization. When interrupted by a progress question or compatible steering, call task_state start again to retain jobs.";
+    return { systemPrompt: event.systemPrompt + guide + plan + binding + tracking + continuation.reminder() };
   });
 
+  const continuation = registerContinuation(pi, () => planEnabled || initActive);
   pi.on("session_start", (event, ctx) => {
+    continuation.reset();
     const entry = ctx.sessionManager.getBranch().filter((item) => item.type === "custom" && item.customType === "dev-kit-plan").pop() as { data?: { enabled?: boolean; plan?: string; pending?: boolean; tools?: string[] } } | undefined;
     const previousTools = toolsBeforeInit ?? toolsBeforePlan;
     initActive = false;
@@ -405,6 +412,8 @@ export function registerWorkflow(pi: ExtensionAPI, allowDocumentWrite: (ctx: Ext
     pendingPlan = event.reason !== "new" && entry?.data?.pending === true;
     const savedTools = entry?.data?.tools;
     const baseline = event.reason !== "new" && Array.isArray(savedTools) ? savedTools.filter((name) => typeof name === "string" && !workflowTools.has(name) && pi.getAllTools().some((tool) => tool.name === name)) : undefined;
+    // Saved tool lists from before 1.3 predate task tracking.
+    if (baseline && !baseline.includes("task_state") && pi.getActiveTools().includes("task_state")) baseline.push("task_state");
     toolsBeforePlan = baseline ?? previousTools ?? pi.getActiveTools().filter((name) => !workflowTools.has(name));
     if (planEnabled && planToolAvailable()) {
       pi.setActiveTools(available([...safeTools]));

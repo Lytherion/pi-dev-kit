@@ -34,13 +34,10 @@ export default function (pi: ExtensionAPI) {
     return {
       renderShell: original?.renderShell ?? "self",
       renderCall(args, theme, context) {
-        const form = args as { questions?: { prompt?: string; label?: string; id?: string; options?: { label?: string; value?: string }[] }[] } | undefined;
-        if (questionnaire && Array.isArray(form?.questions)) {
-          const questions = form.questions.flatMap((question) => [
-            question?.prompt ?? question?.label ?? question?.id ?? "",
-            ...(Array.isArray(question?.options) ? question.options.map((option) => `  - ${option?.label ?? option?.value ?? ""}`) : []),
-          ]);
-          return new Text([theme.fg("toolTitle", name), ...questions].join("\n"), 0, 0);
+        if (questionnaire) {
+          const questions = (args as { questions?: unknown } | undefined)?.questions;
+          const title = Array.isArray(questions) ? name + " · " + questions.length + " 个问题" : name;
+          return line(title, false, (value) => theme.fg("toolTitle", value));
         }
         if (context.expanded) {
           if (original?.renderCall) return original.renderCall(args, theme, { ...context, lastComponent: undefined });

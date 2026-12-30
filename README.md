@@ -82,6 +82,14 @@ Ask the agent to record progress and verification evidence step by step, and to 
 
 **Small tasks do not require a persistent Plan.** Discuss the approach in read-only Plan mode without saving a file, then turn Plan off and explicitly confirm implementation. **For a new project, clarify goals and implement source that can be verified first**, then use `/init`; an empty project cannot yield an evidence-based business flow.
 
+## Long-running tasks
+
+Confirm a multi-step task in plain language. The model uses `task_state` to track the approved goal through verification. A successful `/run-plan` starts tracking automatically. Questions, proposals and pending approvals should stay untracked. The model interprets natural language. Tracking grants no authority and is disabled during Plan and `/init`.
+
+With Workflow and Permissions enabled together, interactive sessions can run finite Bash jobs with `background: true`. Existing approvals, sandbox rules and timeouts apply. Completion delivers the last 4096 characters per result without polling. Independently detached processes cannot wake Pi.
+
+Press Esc in the terminal to stop continuation and request cancellation of managed jobs. New input takes priority. The model can retain jobs when answering status questions. Pausing, switching sessions or exiting cancels managed jobs. Tasks do not resume across restarts. Automatic requests stop after 10 additional rounds per task, two consecutive rounds without new progress, a repeated identical failure or a denied permission.
+
 ## Commands and permissions
 
 | Command / shortcut | Behavior |
